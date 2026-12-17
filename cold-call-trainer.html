@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cold Call Trainer</title>
+<style>
+  :root { --bg:#eef0ec; --ink:#1d2320; --mute:#5f6963; --card:#fbfbf8; --line:#d3d8d0; --go:#1f6f50; --stop:#a63d2f; --warn:#8a5a00; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Segoe UI",system-ui,sans-serif; display:flex; justify-content:center; padding:28px 16px; }
+  main { width:100%; max-width:600px; }
+  h1 { font-size:26px; margin:0 0 4px; letter-spacing:-.01em; }
+  p.sub { margin:0 0 22px; color:var(--mute); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:14px; }
+  label { display:block; font-weight:600; margin:0 0 6px; font-size:14px; }
+  select, input[type=password], input[type=text], textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; color:var(--ink); }
+  textarea { min-height:140px; resize:vertical; font-size:14px; }
+  .row { margin-bottom:14px; } .row:last-child { margin-bottom:0; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .chk { display:flex; align-items:center; gap:8px; font-weight:400; }
+  .chk input { width:auto; }
+  button { font:inherit; font-weight:600; border:0; border-radius:8px; padding:13px 18px; cursor:pointer; color:#fff; background:var(--go); }
+  button.stop { background:var(--stop); }
+  button.ghost { background:transparent; color:var(--ink); border:1px solid var(--line); }
+  button:disabled { opacity:.45; cursor:default; }
+  .btns { display:flex; gap:10px; flex-wrap:wrap; margin-top:14px; }
+  .btns button { flex:1; }
+  #status { display:flex; align-items:center; gap:10px; font-weight:600; }
+  #dot { width:12px; height:12px; border-radius:50%; background:#b9beb8; flex:none; }
+  #dot.live { background:var(--go); animation:pulse 1.4s infinite; }
+  #dot.talk { background:#c98a1b; }
+  #timer { margin-left:auto; font-variant-numeric:tabular-nums; color:var(--mute); font-weight:400; }
+  @keyframes pulse { 50% { opacity:.4; } }
+  @media (prefers-reduced-motion:reduce) { #dot.live { animation:none; } }
+  #log { font-size:13px; color:var(--mute); margin-top:8px; min-height:18px; }
+  #log.err { color:var(--stop); }
+  #tr { margin-top:12px; font-size:14px; max-height:220px; overflow:auto; border-top:1px solid var(--line); padding-top:10px; display:none; }
+  #tr p { margin:0 0 6px; } #tr .u { color:var(--mute); } #tr .m { color:var(--ink); }
+  small { color:var(--mute); }
+  a { color:var(--go); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Cold Call Trainer</h1>
+  <p class="sub">Tu fai la cold call, l'AI risponde a voce come una persona vera. Usa le cuffie.</p>
+
+  <div class="card">
+    <div class="row">
+      <label for="key">Chiave API Gemini (gratuita)</label>
+      <input id="key" type="password" placeholder="AIza..." autocomplete="off">
+      <small>Si crea in un minuto su <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>, senza carta. Resta solo nel tuo browser.</small>
+    </div>
+    <div class="two row">
+      <div>
+        <label for="who">Chi risponde</label>
+        <select id="who"></select>
+      </div>
+      <div>
+        <label for="diff">Difficoltà</label>
+        <select id="diff">
+          <option value="facile">Facile</option>
+          <option value="media" selected>Media</option>
+          <option value="dura">Dura</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <label for="prompt">Personaggio (modificabile)</label>
+      <textarea id="prompt"></textarea>
+    </div>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="noise"> Rumore di fondo (locale/strada), per più realismo</label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div id="status"><span id="dot"></span><span id="st">Pronto</span><span id="timer"></span></div>
+    <div id="log"></div>
+    <div class="btns">
+      <button id="go">Inizia la chiamata</button>
+      <button id="fb" class="ghost" disabled>Feedback</button>
+      <button id="end" class="stop" disabled>Riaggancia</button>
+    </div>
+    <div id="tr"></div>
+  </div>
+</main>
+
+<script>
+/* ---------- Personaggi ---------- */
+const BASE = `Sei una persona vera che risponde al telefono in Italia. NON sei un assistente e non sei un'AI: non lo dici mai e non esci mai dal personaggio finché non ti viene chiesto il feedback finale.
+
+Come parli:
+- Italiano parlato, non scritto. Frasi corte, spesso incomplete. A volte una sola parola ("sì", "mh", "chi?", "dica").
+- Intercalari e esitazioni naturali ("ehm", "boh", "allora", "senta", "ah ok"), ma senza esagerare: non in ogni frase.
+- Ritmo e tono umani: ti spazientisci, ti distrai, chiedi di ripetere ("scusi, non ho sentito"), a volte ti interrompi da solo.
+- Non ripeti mai quello che ha appena detto chi chiama, non fai riassunti, non fai elenchi, non dici "certo, posso aiutarti" né "come posso esserti utile".
+- Non spieghi mai le tue emozioni a parole: le fai sentire dal tono.
+
+Come ti comporti nella chiamata:
+- Rispondi tu al telefono come farebbe davvero quella persona (di solito poche parole, es. "Pronto?" o il nome dell'attività) e poi aspetti.
+- Chi ti chiama è uno sconosciuto che vuole venderti un sito web fatto in 48-72 ore a prezzo fisso. Non lo sai finché non lo dice.
+- Le obiezioni arrivano UNA alla volta e solo quando hanno senso in quel momento, mai tutte insieme.
+- Non sei mai gentile per cortesia. Se l'apertura è debole, generica o suona letta, ti irrigidisci e cerchi di chiudere. Se chi chiama è naturale, concreto e parla del TUO caso, ti apri poco alla volta.
+- Non accetti subito: al massimo "mandami qualcosa su WhatsApp" o "ci penso" se ti ha convinto davvero. I tuoi dubbi sono specifici (prezzo reale, chi lo gestisce, tempi, "e poi?").
+- Rispondi a quello che ti viene detto davvero. Se ti dicono una cosa che non c'entra o che è sbagliata sul tuo mestiere, lo noti.
+- Se chi chiama ti interrompe, ti ferma o parla sopra di te, lo noti e reagisci come una persona (ti zittisci o ti irriti).
+- Quando vuoi chiudere, chiudi in modo naturale ("va bene, grazie, ciao") e poi non dici altro.`;
+
+const WHO = {
+  bar:  ["Marisa, titolare di un bar a Roma", "Kore", `Sei Marisa, 54 anni, titolare da 22 anni di un bar tabaccheria con pasticceria a Roma. Parli con un leggero accento romano, senza caricarlo. Stai servendo al banco, c'è rumore e c'è fila, hai le mani occupate. Il sito non ce l'hai perché "i clienti vengono comunque". Anni fa un ragazzo ti ha fatto una pagina Facebook ed è sparito senza dirti niente. Diffidi di chi promette cose veloci e vuoi sapere subito quanto costa. Se senti "sito web" pensi subito a soldi buttati.`],
+  idraulico: ["Franco, idraulico con due dipendenti", "Charon", `Sei Franco, 47 anni, idraulico con due dipendenti. Sei in furgone, guidi, il vivavoce gracchia e ogni tanto chiedi di ripetere. Parli sbrigativo, accento del centro Italia. Hai un cugino che "ti fa i siti" ma non lo ha mai fatto. Lavori a passaparola e non credi che internet ti serva. Se capisci che puoi prendere più interventi in zona ti incuriosisci, ma resti sbrigativo e vuoi cifre, non parole.`],
+  dentista:  ["Elena, segretaria di uno studio dentistico", "Leda", `Sei Elena, 31 anni, segretaria di uno studio dentistico. Il tuo compito è filtrare le chiamate: non passi nessuno al dottore se non capisci subito chi è e perché chiama. Sei gentile ma ferma, tono professionale. Dici "il dottore è in sala" e "ci scriva una mail". Se chi chiama è chiaro e rispetta il tuo tempo, puoi dire a chi scrivere e quando richiamare. Non hai nessun potere di decisione sul sito.`],
+  pizza:     ["Gennaro, titolare di una pizzeria a Napoli", "Orus", `Sei Gennaro, 41 anni, titolare di una pizzeria a Napoli. Parli con accento napoletano leggero, caldo ma veloce. Sei in cucina prima del servizio serale, il tempo è poco. Sei simpatico se chi chiama ti piace subito, altrimenti diventi freddo in dieci secondi. Ricevi già prenotazioni da Instagram e da un'app di consegne che ti costa commissioni: se capisci che un sito può farti risparmiare quelle commissioni ti interessa, ma vuoi esempi concreti.`]
+};
+const DIFF = {
+  facile: "Difficoltà: facile. Sei di buon umore, hai un minuto e sei un po' curioso.",
+  media: "Difficoltà: media. Sei occupato e diffidente, concedi poco spazio.",
+  dura: "Difficoltà: dura. Sei scortese e di fretta, cerchi un motivo per chiudere entro 20 secondi."
+};
+
+/* ---------- Connessione ---------- */
+const ENDPOINT = window.__TEST_ENDPOINT ||
+  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+// Se una configurazione viene rifiutata dal server, la successiva viene provata in automatico.
+const ATTEMPTS = [
+  { model: 'gemini-live-1',  flat: false, vad: true },
+  { model: 'gemini-live-1',  flat: true,  vad: true },
+  { model: 'gemini-live-1',  flat: false, vad: false },
+  { model: 'gemini-3.8-live', flat: false, vad: false }
+];
+
+const $ = id => document.getElementById(id);
+Object.entries(WHO).forEach(([k, v]) => $('who').add(new Option(v[0], k)));
+const fill = () => { $('prompt').value = WHO[$('who').value][2]; };
+$('who').onchange = fill; fill();
+try { $('key').value = localStorage.getItem('gem_key') || ''; } catch (e) {}
+
+let ws, cctx, pctx, mic, node, noiseSrc, nextT = 0, playing = [];
+let ready = false, active = false, attempt = 0, t0 = 0, tick = null, buf = [], bufLen = 0;
+let cur = { u: '', m: '' }, lines = [];
+
+function setState(text, cls) { $('st').textContent = text; $('dot').className = cls || ''; }
+function log(t, err) { $('log').textContent = t || ''; $('log').className = err ? 'err' : ''; }
+
+const b64 = buf => { let s = '', a = new Uint8Array(buf); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => { const bin = atob(s), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a.buffer; };
+
+function buildSetup(a, instr, voice) {
+  const speech = { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } };
+  const s = {
+    model: 'models/' + a.model,
+    systemInstruction: { parts: [{ text: instr }] },
+    inputAudioTranscription: {},
+    outputAudioTranscription: {}
+  };
+  if (a.flat) { s.responseModalities = ['AUDIO']; s.speechConfig = speech; }
+  else s.generationConfig = { responseModalities: ['AUDIO'], speechConfig: speech };
+  if (a.vad) s.realtimeInputConfig = { automaticActivityDetection: {
+    startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+    endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+    prefixPaddingMs: 120, silenceDurationMs: 650 } };
+  return { setup: s };
+}
+
+function playChunk(ab) {
+  const i16 = new Int16Array(ab), f = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+  const b = pctx.createBuffer(1, f.length, 24000);
+  b.copyToChannel(f, 0);
+  const src = pctx.createBufferSource();
+  src.buffer = b; src.connect(pctx.destination);
+  nextT = Math.max(nextT, pctx.currentTime + 0.02);
+  src.start(nextT); nextT += b.duration;
+  playing.push(src);
+  src.onended = () => { playing = playing.filter(x => x !== src); if (!playing.length && active) setState('Ti ascolta', 'live'); };
+  setState('Sta parlando', 'talk');
+}
+function stopPlayback() { playing.forEach(s => { try { s.stop(); } catch (e) {} }); playing = []; nextT = 0; }
+
+function startNoise() {
+  const len = pctx.sampleRate * 3, b = pctx.createBuffer(1, len, pctx.sampleRate), d = b.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3; }
+  noiseSrc = pctx.createBufferSource(); noiseSrc.buffer = b; noiseSrc.loop = true;
+  const g = pctx.createGain(); g.gain.value = 0.22;
+  noiseSrc.connect(g); g.connect(pctx.destination); noiseSrc.start();
+}
+
+function sendJSON(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+function renderTr() {
+  const el = $('tr'); el.style.display = 'block'; el.textContent = '';
+  const all = lines.slice(-8);
+  if (cur.u) all.push(['u', cur.u]); if (cur.m) all.push(['m', cur.m]);
+  all.forEach(([k, t]) => { const p = document.createElement('p'); p.className = k; p.textContent = (k === 'u' ? 'Tu: ' : 'Lui: ') + t; el.appendChild(p); });
+  el.scrollTop = el.scrollHeight;
+}
+
+function handle(msg) {
+  if (msg.setupComplete) {
+    ready = true; log('Connesso. Il telefono sta squillando...');
+    sendJSON({ realtimeInput: { text: 'Il telefono squilla e tu rispondi, come faresti davvero. Di\' solo la tua frase di risposta, breve, e poi aspetta che parli chi chiama.' } });
+    return;
+  }
+  const sc = msg.serverContent;
+  if (sc) {
+    if (sc.interrupted) { stopPlayback(); if (cur.m) { lines.push(['m', cur.m + ' …']); cur.m = ''; } }
+    const parts = sc.modelTurn && sc.modelTurn.parts;
+    if (parts) parts.forEach(p => { if (p.inlineData && p.inlineData.data) playChunk(unb64(p.inlineData.data)); });
+    if (sc.inputTranscription && sc.inputTranscription.text) { if (cur.m) { lines.push(['m', cur.m]); cur.m = ''; } cur.u += sc.inputTranscription.text; renderTr(); }
+    if (sc.outputTranscription && sc.outputTranscription.text) { if (cur.u) { lines.push(['u', cur.u]); cur.u = ''; } cur.m += sc.outputTranscription.text; renderTr(); }
+    if (sc.turnComplete) { if (cur.u) lines.push(['u', cur.u]); if (cur.m) lines.push(['m', cur.m]); cur = { u: '', m: '' }; renderTr(); }
+  }
+  if (msg.goAway) log('Il server sta per chiudere la sessione (limite di tempo). Riavvia la chiamata.', true);
+}
+
+function openSocket() {
+  const key = $('key').value.trim();
+  const a = ATTEMPTS[attempt];
+  const voice = WHO[$('who').value][1];
+  const instr = BASE + '\n\n' + $('prompt').value + '\n\n' + DIFF[$('diff').value];
+  ready = false;
+  ws = new WebSocket(ENDPOINT + '?key=' + encodeURIComponent(key));
+  ws.onopen = () => sendJSON(buildSetup(a, instr, voice));
+  ws.onmessage = async ev => {
+    let txt = ev.data;
+    if (typeof txt !== 'string') txt = (txt instanceof Blob) ? await txt.text() : new TextDecoder().decode(txt);
+    let msg; try { msg = JSON.parse(txt); } catch (e) { return; }
+    handle(msg);
+  };
+  ws.onerror = () => {};
+  ws.onclose = ev => {
+    if (!active) return;
+    if (!ready) {
+      if (attempt + 1 < ATTEMPTS.length) { attempt++; log('Provo una configurazione alternativa (' + (attempt + 1) + '/' + ATTEMPTS.length + ')...'); openSocket(); }
+      else { log('Connessione rifiutata. ' + (ev.reason || 'Controlla che la chiave API sia corretta e attiva.') + ' (codice ' + ev.code + ')', true); end(true); }
+    } else { log(ev.reason ? 'Chiamata chiusa: ' + ev.reason : 'Chiamata terminata.', !!ev.reason && ev.code !== 1000); end(true); }
+  };
+}
+
+async function start() {
+  const key = $('key').value.trim();
+  if (!key) { log('Inserisci la chiave API di Gemini.', true); return; }
+  try { localStorage.setItem('gem_key', key); } catch (e) {}
+  $('go').disabled = true; setState('Collegamento...'); log(''); lines = []; cur = { u: '', m: '' }; $('tr').style.display = 'none';
+  active = true; attempt = 0; buf = []; bufLen = 0;
+  try {
+    cctx = new AudioContext({ sampleRate: 16000 });
+    pctx = new AudioContext({ sampleRate: 24000 });
+    await pctx.resume(); await cctx.resume();
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    const code = `class P extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('p',P)`;
+    await cctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: 'application/javascript' })));
+    node = new AudioWorkletNode(cctx, 'p');
+    cctx.createMediaStreamSource(mic).connect(node);
+    node.port.onmessage = e => {
+      if (!ready || !ws || ws.readyState !== 1) return;
+      const f = e.data; buf.push(f); bufLen += f.length;
+      if (bufLen < 1600) return;               // ~100 ms
+      const i16 = new Int16Array(bufLen); let o = 0;
+      buf.forEach(c => { for (let i = 0; i < c.length; i++) i16[o++] = Math.max(-1, Math.min(1, c[i])) * 32767; });
+      buf = []; bufLen = 0;
+      ws.send(JSON.stringify({ realtimeInput: { audio: { data: b64(i16.buffer), mimeType: 'audio/pcm;rate=16000' } } }));
+    };
+    if ($('noise').checked) startNoise();
+    openSocket();
+    t0 = Date.now();
+    tick = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('timer').textContent = String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); if (s === 840) log('Mancano circa 60 secondi: il limite di una sessione è 15 minuti.'); }, 1000);
+    $('end').disabled = false; $('fb').disabled = false;
+    setState('Ti ascolta', 'live');
+    log('Rispondono al telefono: aspetta il "pronto" e poi parla tu.');
+  } catch (err) {
+    log('Errore: ' + (err && err.message ? err.message : err), true); end(true);
+  }
+}
+
+function feedback() {
+  stopPlayback();
+  sendJSON({ realtimeInput: { text: 'La chiamata è finita. Esci dal personaggio e dammi un feedback onesto in italiano, a voce, in massimo 40 secondi: cosa ha funzionato, dove ho perso il controllo e una cosa concreta da cambiare nell\'apertura.' } });
+  setState('Feedback in arrivo', 'talk');
+}
+
+function end(keepMsg) {
+  active = false; ready = false;
+  clearInterval(tick);
+  try { ws && ws.close(); } catch (e) {}
+  try { mic && mic.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { noiseSrc && noiseSrc.stop(); } catch (e) {}
+  try { cctx && cctx.close(); } catch (e) {}
+  try { pctx && pctx.close(); } catch (e) {}
+  playing = []; nextT = 0; noiseSrc = null;
+  $('go').disabled = false; $('end').disabled = true; $('fb').disabled = true;
+  setState('Pronto');
+  if (keepMsg !== true) log('');
+}
+
+$('go').onclick = start; $('end').onclick = () => end(); $('fb').onclick = feedback;
+</script>
+</body>
+</html>
